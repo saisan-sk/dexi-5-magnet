@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Electromagnet control</title>
+  <style>
+    :root {
+      font-family: Inter, system-ui, sans-serif;
+      color: #edf2f6;
+      background: #10171c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    main {
+      width: min(100%, 500px);
+      padding: clamp(24px, 6vw, 44px);
+      border: 1px solid #41515c;
+      border-radius: 20px;
+      background: #1a242b;
+    }
+    h1 { margin: 0; font-size: clamp(1.55rem, 5vw, 2rem); }
+    #mode { color: #b3c4ce; margin: 8px 0 26px; }
+    .readout {
+      background: #10171c;
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 14px;
+    }
+    .label { margin: 0; color: #b3c4ce; font-size: .9rem; }
+    #state { margin: 4px 0 0; font-size: 1.9rem; font-weight: 750; }
+    [data-mode="on"] #state { color: #ffcc78; }
+    [data-mode="off"] #state { color: #9fe5d0; }
+    button {
+      width: 100%;
+      min-height: 64px;
+      border: 0;
+      border-radius: 12px;
+      font: inherit;
+      font-weight: 750;
+      font-size: 1.1rem;
+      color: #0d2521;
+      background: #9fe5d0;
+      cursor: pointer;
+    }
+    [data-mode="on"] button { background: #ffcc78; color: #332205; }
+    button:disabled { background: #35444d; color: #d0dbe1; cursor: default; }
+    button:focus-visible { outline: 3px solid #edf2f6; outline-offset: 4px; }
+    #notice {
+      margin: 16px 0 0;
+      min-height: 2.7em;
+      color: #b3c4ce;
+      font-size: .875rem;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <main id="panel">
+    <h1>Electromagnet control</h1>
+    <p id="mode">Connecting</p>
+    <div class="readout">
+      <p class="label">Relay command</p>
+      <p id="state" role="status">Unknown</p>
+    </div>
+    <button id="toggle" type="button" disabled>Control unavailable</button>
+    <p id="notice">Waiting for the controller.</p>
+  </main>
+  <script>
+    "use strict";
+
+    const panel = document.querySelector("#panel");
+    const mode = document.querySelector("#mode");
+    const state = document.querySelector("#state");
+    const toggle = document.querySelector("#toggle");
+    const notice = document.querySelector("#notice");
+    let current = null;
+    let requesting = false;
+
+    function render(message = "") {
+      panel.dataset.mode = current ? (current.enabled ? "on" : "off") : "unknown";
+      mode.textContent = current ? (current.live ? "Live GPIO" : "Simulation") : "Connection unavailable";
+      state.textContent = current ? (current.enabled ? "ON" : "OFF") : "Unknown";
+      toggle.textContent = current ? (current.enabled ? "Turn magnet off" : "Turn magnet on")
+                                   : "Control unavailable";
+      toggle.disabled = !current || requesting;
+      notice.textContent = message || (current?.live ? "Shows the GPIO command. The relay and grip are not sensed."
+                                                    : "Simulated relay. No hardware is driven.");
+    }
+
+    async function exchange(enabled) {
+      if (requesting) return;
+      requesting = true;
+      toggle.disabled = true;
+      let message = "";
+      const abort = new AbortController();
+      const timeout = window.setTimeout(() => abort.abort(), 1800);
+      try {
+        const options = { cache: "no-store", signal: abort.signal };
+        if (enabled !== undefined) {
+          options.method = "POST";
+          options.headers = { "Content-Type": "application/json", "X-Magnet-Control": "1" };
+          options.body = JSON.stringify({ enabled });
+        }
+        const response = await fetch("/api/state", options);
+        if (!response.ok) throw new Error("Controller unavailable");
+        const data = await response.json();
+        if (typeof data.enabled !== "boolean" || typeof data.live !== "boolean") {
+          throw new Error("Unexpected status");
+        }
+        current = data;
+      } catch {
+        current = null;
+        message = "The relay may still be on. Reconnect and check its state before commanding it.";
+      } finally {
+        window.clearTimeout(timeout);
+        requesting = false;
+        render(message);
+      }
+    }
+
+    toggle.addEventListener("click", () => {
+      if (current) exchange(!current.enabled);
+    });
+    exchange();
+    window.setInterval(() => exchange(), 1500);
+  </script>
+</body>
+</html>
